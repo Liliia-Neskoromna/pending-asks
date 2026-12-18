@@ -86,16 +86,23 @@ export async function addPending(
     sessionId: await $.session.id(),
     chat: await chatLabel($),
     kind,
-    what: (kind === 'permission' && (await humanWhat($, tool, input))) || describe(tool, input),
+    what: (kind === 'permission' && !hasDescription(input) && (await humanWhat($, tool, input))) || describe(tool, input),
     since,
   }
   if (!(await changeOwn($, own => (own.some(one => one.id === id) ? own : [...own, item])))) return
   await refresh($)
 }
 
+const hasDescription = (input: unknown) =>
+  typeof (input as { description?: unknown } | undefined)?.description === 'string'
+
 function humanWhat($: EngineInterface, tool: string, input: unknown) {
   return Promise.race([
-    humanize($, 'Опиши, на що агент просить дозволу.', `${tool}: ${JSON.stringify(input)}`).catch(() => undefined),
+    humanize(
+      $,
+      'Назви дію, яку виконає інструмент, одним реченням у формі наказу, наприклад «Видалити файл X». Не оцінюй, чи потрібен дозвіл.',
+      `${tool}: ${JSON.stringify(input)}`,
+    ).catch(() => undefined),
     new Promise<undefined>(resolve => $.clock.after(2000, () => resolve(undefined))),
   ])
 }
