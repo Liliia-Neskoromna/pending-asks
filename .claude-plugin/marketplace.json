@@ -1,0 +1,5 @@
+{
+  "name": "pending-asks",
+  "owner": { "name": "Liliia-Neskoromna" },
+  "plugins": [{ "name": "pending-asks", "source": "./" }]
+}
