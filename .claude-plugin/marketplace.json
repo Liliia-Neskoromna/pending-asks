@@ -1,5 +1,6 @@
 {
   "name": "pending-asks",
+  "description": "Панель Claude Code з дозволами й питаннями з усіх чатів",
   "owner": { "name": "Liliia-Neskoromna" },
   "plugins": [{ "name": "pending-asks", "source": "./" }]
 }

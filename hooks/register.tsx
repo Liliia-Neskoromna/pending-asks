@@ -5,6 +5,7 @@ import type { PendingAsk } from '../types'
 
 const PANE = 'pending-asks'
 const TITLE = 'Запитання від агентів'
+const ISSUES = 'https://github.com/Liliia-Neskoromna/pending-asks/issues/new'
 const QUESTION_TOOLS = ['AskUserQuestion', 'ExitPlanMode']
 const all = atom({ plugin: 'pending-asks', key: 'all' } as const, [])
 const done = atom({ plugin: 'pending-asks', key: 'done' } as const, {})
@@ -26,7 +27,7 @@ const describe = (tool: string, input: unknown): string => {
 
 const humanize = async ($: EngineInterface, task: string, text: string) => {
   const reply = await $.model.complete({
-    model: 'sonnet',
+    model: 'haiku',
     prompt: `${task} Відповідай лише результатом, українською, до 8 слів, без лапок.\n\n${cut(text, 2000)}`,
   })
   return reply.isAnswered ? cut(reply.text.trim(), 80) : undefined
@@ -57,20 +58,30 @@ const chatLabel = async ($: EngineInterface) => {
   return title
 }
 
+let home: string | undefined
 let baseDir: string | undefined
 
 const base = async ($: EngineInterface) => {
   if (!baseDir) {
     const { stdout } = await $.process.run(['printenv', 'HOME'])
-    baseDir = `${stdout.trim()}/.claude/pending-asks`
+    home = stdout.trim()
+    baseDir = `${home}/.claude/pending-asks`
   }
   return baseDir
 }
 
 const log = async ($: EngineInterface, line: string) => {
   const file = `${await base($)}/log.txt`
-  const old = (await $.fs.exists(file)) ? await $.fs.read(file) : ''
-  await $.fs.write(file, `${old}${new Date(await $.clock.now()).toISOString()} ${await $.session.id()} ${line}\n`)
+  const old = (await $.fs.exists(file)) ? (await $.fs.read(file)).split('\n').filter(Boolean).slice(-999) : []
+  const entry = `${new Date(await $.clock.now()).toISOString()} ${await $.session.id()} ${line}`
+  await $.fs.write(file, `${[...old, entry].join('\n')}\n`)
+}
+
+const scrub = (text: string) => (home ? text.split(home).join('~') : text).replace(/\s+/g, ' ')
+
+const failed = async ($: EngineInterface, e: any, next: any, event: string) => {
+  await log($, `error ${event} ${next.error.kind} ${scrub(next.error.message ?? '')}`)
+  return next(e)
 }
 
 const pendingDir = async ($: EngineInterface) => `${await base($)}/pending`
@@ -131,7 +142,7 @@ const addPending = async (
   await refresh($)
   if (item.kind === 'permission') {
     void humanize($, 'Опиши, на що агент просить дозволу.', `${tool}: ${JSON.stringify(input)}`)
-      .then(what => what && replaceWhat($, id, what))
+      .then(what => (what ? replaceWhat($, id, what) : undefined))
   }
 }
 
@@ -183,8 +194,11 @@ const answer = ($: EngineInterface, id: string, value: string) => {
 }
 
 const groupBySession = (list: readonly PendingAsk[]) => {
-  const groups = new Map<string, PendingAsk[]>()
-  for (const item of list) groups.set(item.sessionId, [...(groups.get(item.sessionId) ?? []), item])
+  const groups = new Map<string, { sessionId: string; chat: string; items: PendingAsk[] }>()
+  for (const item of list) {
+    const group = groups.get(item.sessionId) ?? { sessionId: item.sessionId, chat: item.chat, items: [] }
+    groups.set(item.sessionId, { ...group, items: [...group.items, item] })
+  }
   return [...groups.values()]
 }
 
@@ -198,32 +212,45 @@ export const register: Register = on => {
       name: 'pending-asks',
       description: 'Показати дозволи й питання з усіх чатів, що чекають відповіді',
     })
+    await $.command.register({
+      name: 'pending-asks-report',
+      description: 'Зберегти журнал pending-asks для звіту про помилку',
+    })
     $.clock.every(3000, () => void refresh($))
     void refresh($)
     void $.ui.open({ id: PANE, title: TITLE })
 
     return next(e)
-  })
+  }).catch(($, e, next) => failed($, e, next, 'session.start'))
 
   on('session.attach', async ($, e, next) => {
     const attached = await next(e)
     void $.ui.open({ id: PANE, title: TITLE })
 
     return attached
-  })
+  }).catch(($, e, next) => failed($, e, next, 'session.attach'))
 
   on('session.end', async ($, e, next) => {
     await writeOwn($, [])
 
     return next(e)
-  })
+  }).catch(($, e, next) => failed($, e, next, 'session.end'))
 
   on('command.run', { command: 'pending-asks' }, async $ => {
     await refresh($)
     await $.ui.open({ id: PANE, title: TITLE })
 
     return { text: `Панель «${TITLE}» відкрито.` }
-  })
+  }).catch(($, e, next) => failed($, e, next, 'command.run'))
+
+  on('command.run', { command: 'pending-asks-report' }, async $ => {
+    const dir = await base($)
+    const file = `${dir}/log.txt`
+    const lines = (await $.fs.exists(file)) ? (await $.fs.read(file)).split('\n').filter(Boolean) : []
+    await $.fs.write(`${dir}/report.txt`, `${lines.slice(-300).join('\n')}\n`)
+
+    return { text: `Журнал збережено в ${scrub(dir)}/report.txt. Прикріпи файл до нового issue: ${ISSUES}` }
+  }).catch(($, e, next) => failed($, e, next, 'command.run'))
 
   on('tool.check', async ($, e, next) => {
     const verdict = await next(e)
@@ -243,49 +270,55 @@ export const register: Register = on => {
       waiting.delete(e.tool_use_id)
       await removePending($, e.tool_use_id)
     }
-  })
+  }).catch(($, e, next) => failed($, e, next, 'tool.check'))
 
   on('tool.run', async ($, e, next) => {
     if (asked.delete(e.tool_use_id)) {
       await log($, `run ${e.tool_use_id} first=${waiting.has(e.tool_use_id) ? 'chat' : 'panel'}`)
     }
     return next(e)
-  })
+  }).catch(($, e, next) => failed($, e, next, 'tool.run'))
 
   on('tool.call', async ($, e, next) => {
     if (QUESTION_TOOLS.includes(e.tool)) {
-      await addPending($, e.tool_use_id, e.tool, e.input)
+      await addPending($, e.tool_use_id, e.tool, e)
     }
     try {
       return await next(e)
     } finally {
       await removePending($, e.tool_use_id)
     }
-  })
+  }).catch(($, e, next) => failed($, e, next, 'tool.call'))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Svg } = $.ui.resolve(e)
+    const ui = $.ui.resolve(e)
+    const { Box, Text, Button } = ui
+    const Svg = 'Svg' in ui ? ui.Svg : undefined
     const list = await read($, all)
     const pressedNow = await read($, done)
 
     return (
       <Box flexDirection="column">
         {list.length === 0 && <Text size="heading" dimColor>Нічого не чекає на відповідь.</Text>}
-        {groupBySession(list).map(items => (
-          <Box key={items[0].sessionId} flexDirection="column" gap={1} marginBottom={2}
+        {groupBySession(list).map(group => (
+          <Box key={group.sessionId} flexDirection="column" gap={1} marginBottom={2}
             borderStyle="single" borderColor="#e0e0e0" padding={1}>
-            <Text size="title" weight="bold">{items[0].chat}</Text>
-            {items.map(item => (
+            <Text size="title" weight="bold">{group.chat}</Text>
+            {group.items.map(item => (
               <Box flexDirection="column" gap={1} marginBottom={1}>
                 <Text size="heading">
                   {item.kind === 'question' ? 'Питання' : 'Дозвіл'} · {item.what}
                 </Text>
                 <Text size="footnote" dimColor>{askedAt(item.since)}</Text>
                 {item.kind === 'permission' && pressedNow[item.id] === 'allow' && (
-                  <Svg source={CHECK} alt="Дозволено" width={28} height={28} isInteractive />
+                  Svg
+                    ? <Svg source={CHECK} alt="Дозволено" width={28} height={28} isInteractive />
+                    : <Text size="footnote" dimColor>Дозволено</Text>
                 )}
                 {item.kind === 'permission' && pressedNow[item.id] === 'deny' && (
-                  <Svg source={CROSS} alt="Відхилено" width={28} height={28} isInteractive />
+                  Svg
+                    ? <Svg source={CROSS} alt="Відхилено" width={28} height={28} isInteractive />
+                    : <Text size="footnote" dimColor>Відхилено</Text>
                 )}
                 {item.kind === 'permission' && pressedNow[item.id] === 'chat' && (
                   <Text size="footnote" dimColor>Відповідь у чаті</Text>
@@ -315,5 +348,5 @@ export const register: Register = on => {
         ))}
       </Box>
     )
-  })
+  }).catch(($, e, next) => failed($, e, next, 'ui.render'))
 }
