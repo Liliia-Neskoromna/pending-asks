@@ -6,7 +6,7 @@ import { rememberTitle } from './labels'
 import { failed, log, writeReport } from './log'
 import { drawPane } from './pane'
 import { addPending, cleanAnswers, refresh, refreshIfShown, removePending, waitForAnswer, writeOwn } from './store'
-import { all, asked, done, waiting } from './state'
+import { asked, waiting } from './state'
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -101,6 +101,11 @@ export const register: Register = on => {
   }).catch(($, e, next) => failed($, e, next, 'tool.call'))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) =>
-    drawPane($, $.ui.resolve(e), await read($, all), await read($, done)),
+    drawPane(
+      $,
+      $.ui.resolve(e),
+      (await read($, { plugin: 'pending-asks', key: 'all' })) ?? [],
+      (await read($, { plugin: 'pending-asks', key: 'done' })) ?? {},
+    ),
   ).catch(($, e, next) => failed($, e, next, 'ui.render'))
 }

@@ -4,7 +4,7 @@ import { base, scrub } from './paths'
 
 let logQueue: Promise<unknown> = Promise.resolve()
 
-export const log = async ($: EngineInterface, line: string) => {
+export function log($: EngineInterface, line: string) {
   const run = logQueue.then(async () => {
     const file = `${await base($)}/logs/${await $.session.id()}.txt`
     const old = (await $.fs.exists(file)) ? (await $.fs.read(file)).split('\n').filter(Boolean).slice(-999) : []
@@ -15,12 +15,17 @@ export const log = async ($: EngineInterface, line: string) => {
   return run
 }
 
-export const failed = async <E, R>($: EngineInterface, e: E, next: Caught & ((e: E) => R), event: string) => {
+export async function failed<E, R>(
+  $: EngineInterface,
+  e: E,
+  next: Caught & ((e: E) => Promise<R>),
+  event: string,
+): Promise<R> {
   await log($, `error ${event} ${next.error.kind} ${scrub(next.error.message ?? '')}`)
   return next(e)
 }
 
-export const writeReport = async ($: EngineInterface) => {
+export async function writeReport($: EngineInterface) {
   const dir = await base($)
   const files = (await $.fs.list(`${dir}/logs`).catch(() => []))
     .filter(entry => entry.kind === 'file' && entry.name.endsWith('.txt'))

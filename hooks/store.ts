@@ -1,13 +1,16 @@
-import { update } from 'claude-code'
+import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { PendingAsk } from '../types'
 import { PANE, QUESTION_TOOLS } from './constants'
 import { chatLabel, describe, humanize } from './labels'
 import { answersDir, pendingDir } from './paths'
-import { all, done, hidden, pressed } from './state'
+import { hidden, pressed } from './state'
 
-const readList = async ($: EngineInterface, file: string): Promise<PendingAsk[]> => {
+const all = atom({ plugin: 'pending-asks', key: 'all' } as const, [])
+const done = atom({ plugin: 'pending-asks', key: 'done' } as const, {})
+
+async function readList($: EngineInterface, file: string): Promise<PendingAsk[]> {
   try {
     const list = JSON.parse(await $.fs.read(file))
     return Array.isArray(list) ? (list as PendingAsk[]) : []
@@ -16,11 +19,15 @@ const readList = async ($: EngineInterface, file: string): Promise<PendingAsk[]>
   }
 }
 
-const ownFile = async ($: EngineInterface) => `${await pendingDir($)}/${await $.session.id()}.json`
+async function ownFile($: EngineInterface) {
+  return `${await pendingDir($)}/${await $.session.id()}.json`
+}
 
-const readOwn = async ($: EngineInterface) => readList($, await ownFile($))
+async function readOwn($: EngineInterface) {
+  return readList($, await ownFile($))
+}
 
-export const writeOwn = async ($: EngineInterface, list: PendingAsk[]) => {
+export async function writeOwn($: EngineInterface, list: PendingAsk[]) {
   const file = await ownFile($)
   if (list.length > 0) await $.fs.write(file, JSON.stringify(list))
   else if (await $.fs.exists(file)) await $.process.run(['rm', '-f', file])
@@ -28,7 +35,7 @@ export const writeOwn = async ($: EngineInterface, list: PendingAsk[]) => {
 
 let queue: Promise<unknown> = Promise.resolve()
 
-const changeOwn = ($: EngineInterface, change: (list: PendingAsk[]) => PendingAsk[]) => {
+function changeOwn($: EngineInterface, change: (list: PendingAsk[]) => PendingAsk[]) {
   const run = queue.then(async () => {
     const own = await readOwn($)
     const updated = change(own)
@@ -40,7 +47,7 @@ const changeOwn = ($: EngineInterface, change: (list: PendingAsk[]) => PendingAs
   return run
 }
 
-export const refresh = async ($: EngineInterface) => {
+export async function refresh($: EngineInterface) {
   const dir = await pendingDir($)
   const files = (await $.fs.list(dir).catch(() => []))
     .filter(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
@@ -61,17 +68,17 @@ export const refresh = async ($: EngineInterface) => {
   })
 }
 
-export const refreshIfShown = async ($: EngineInterface) => {
+export async function refreshIfShown($: EngineInterface) {
   const panes = await $.ui.panes()
   if (panes.some(pane => pane.id === PANE && pane.isPlaced)) await refresh($)
 }
 
-export const addPending = async (
+export async function addPending(
   $: EngineInterface,
   id: string,
   tool: string,
   input: unknown,
-) => {
+) {
   const since = await $.clock.now()
   const kind = QUESTION_TOOLS.includes(tool) ? 'question' : 'permission'
   const item: PendingAsk = {
@@ -86,20 +93,21 @@ export const addPending = async (
   await refresh($)
 }
 
-const humanWhat = ($: EngineInterface, tool: string, input: unknown) =>
-  Promise.race([
+function humanWhat($: EngineInterface, tool: string, input: unknown) {
+  return Promise.race([
     humanize($, 'Опиши, на що агент просить дозволу.', `${tool}: ${JSON.stringify(input)}`).catch(() => undefined),
     new Promise<undefined>(resolve => $.clock.after(2000, () => resolve(undefined))),
   ])
+}
 
-export const removePending = async ($: EngineInterface, id: string) => {
+export async function removePending($: EngineInterface, id: string) {
   const changed = await changeOwn($, own =>
     own.some(item => item.id === id) ? own.filter(item => item.id !== id) : own,
   )
   if (changed) await refresh($)
 }
 
-export const waitForAnswer = async ($: EngineInterface, id: string, signal: AbortSignal) => {
+export async function waitForAnswer($: EngineInterface, id: string, signal: AbortSignal) {
   const file = `${await answersDir($)}/${id}`
   while (!signal.aborted) {
     if (await $.fs.exists(file)) {
@@ -114,7 +122,7 @@ export const waitForAnswer = async ($: EngineInterface, id: string, signal: Abor
 
 const DAY = 24 * 60 * 60 * 1000
 
-export const cleanAnswers = async ($: EngineInterface) => {
+export async function cleanAnswers($: EngineInterface) {
   const dir = await answersDir($)
   const now = await $.clock.now()
   const stale = (await $.fs.list(dir).catch(() => []))
@@ -123,7 +131,7 @@ export const cleanAnswers = async ($: EngineInterface) => {
   if (stale.length > 0) await $.process.run(['rm', '-f', ...stale])
 }
 
-export const answer = ($: EngineInterface, id: string, value: string) => {
+export function answer($: EngineInterface, id: string, value: string) {
   if (pressed.has(id)) return
   pressed.add(id)
   void update($, done, map => ({ ...map, [id]: value }))

@@ -17,7 +17,7 @@ export const describe = (tool: string, input: unknown): string => {
   return typeof detail === 'string' ? `${tool}: ${cut(detail, 140)}` : tool
 }
 
-export const humanize = async ($: EngineInterface, task: string, text: string) => {
+export async function humanize($: EngineInterface, task: string, text: string) {
   const reply = await $.model.complete({
     model: 'haiku',
     prompt: `${task} Відповідай лише результатом, українською, до 8 слів, без лапок.\n\n${cut(text, 2000)}`,
@@ -32,7 +32,7 @@ export const rememberTitle = (value: string | undefined) => {
   if (value) sessionTitle = value
 }
 
-const appTitle = async ($: EngineInterface) => {
+async function appTitle($: EngineInterface) {
   const project = (await $.session.root()).replace(/[^A-Za-z0-9]/g, '-')
   const file = `${await homeDir($)}/.claude/projects/${project}/${await $.session.id()}/custom-title.json`
   try {
@@ -42,7 +42,7 @@ const appTitle = async ($: EngineInterface) => {
   }
 }
 
-export const chatLabel = async ($: EngineInterface) => {
+export async function chatLabel($: EngineInterface) {
   if (sessionTitle) return sessionTitle
   const fromApp = await appTitle($)
   if (fromApp) return fromApp

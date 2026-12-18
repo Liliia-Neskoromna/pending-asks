@@ -18,12 +18,12 @@ const groupBySession = (list: readonly PendingAsk[]) => {
 const askedAt = (since: number) =>
   new Date(since).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })
 
-export const drawPane = (
+export function drawPane(
   $: EngineInterface,
   ui: Elements,
   list: readonly PendingAsk[],
   pressedNow: Record<string, string>,
-) => {
+) {
   const { Box, Text, Button } = ui
   const Svg = 'Svg' in ui ? ui.Svg : undefined
 
