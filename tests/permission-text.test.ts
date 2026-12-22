@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { ModelCompleteResult, On } from 'claude-code'
 
 const HOME = '/home/test'
 const BASE = `${HOME}/.claude/pending-asks`
@@ -7,9 +7,25 @@ const PENDING = `${BASE}/pending/chat-1.json`
 const ANSWER = `${BASE}/answers/toolu_1`
 
 type Card = { id: string; kind: string; what: string }
-type Haiku = () => unknown
+type Reply = { value: ModelCompleteResult } | { deny: string }
+type Haiku = () => Reply | Promise<Reply>
 
-const world = (on: On, haiku: Haiku) => {
+const PANE = {
+  plugin: 'pending-asks',
+  component: 'Pane',
+  requestId: 'pending-asks',
+  surface: 'desktop',
+  props: {
+    title: 'Запитання від агентів',
+    isFocused: false,
+    bodyColumns: 40,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 20 },
+    view: {},
+  },
+} as const
+
+const world = (on: On, haiku: Haiku, hook?: string) => {
   const files = new Map<string, string>()
   const pendingWrites: string[] = []
   const calls = { haiku: 0 }
@@ -22,7 +38,15 @@ const world = (on: On, haiku: Haiku) => {
   on('process.run', async (_, e) => {
     if (e.argv[0] === 'rm') for (const path of e.argv.slice(2)) files.delete(path)
     if (e.argv[0] === 'sleep') await clock.sleep(1000)
-    return { value: { exitCode: 0, stdout: e.argv[0] === 'printenv' ? `${HOME}\n` : '', stderr: '' } }
+    return {
+      value: {
+        exitCode: 0,
+        stdout: e.argv[0] === 'printenv' ? `${HOME}\n` : '',
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
   })
   on('fs.exists', (_, e) => ({ value: files.has(e.path) }))
   on('fs.read', (_, e) => (files.has(e.path) ? { value: files.get(e.path) ?? '' } : { deny: 'ENOENT' }))
@@ -40,7 +64,7 @@ const world = (on: On, haiku: Haiku) => {
     calls.haiku += 1
     return haiku()
   })
-  on('tool.check', () => ({ decision: 'ask' }))
+  on('tool.check', () => (hook ? { decision: 'ask', hook } : { decision: 'ask' }))
 
   const firstCard = () => (JSON.parse(pendingWrites[0] ?? '[]') as Card[])[0]
   const lastCards = () => JSON.parse(pendingWrites.at(-1) ?? '[]') as Card[]
@@ -48,7 +72,13 @@ const world = (on: On, haiku: Haiku) => {
   return { files, pendingWrites, calls, clock, firstCard, lastCards }
 }
 
-const HAIKU_TEXT = () => ({ value: { isAnswered: true, text: 'Текст від Haiku' } })
+const HAIKU_TEXT = (): Reply => ({
+  value: {
+    isAnswered: true,
+    text: 'Текст від Haiku',
+    usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+  },
+})
 const BASH_INPUT = { command: 'rm -rf build' }
 
 test('a permission with a description shows it and does not ask Haiku', async ($, on) => {
@@ -143,4 +173,43 @@ test('the same call asked twice leaves one card', async ($, on) => {
   w.files.set(ANSWER, 'allow')
   await w.clock.advance(1000)
   await Promise.all([first, second])
+})
+
+test('a permission asked by a PreToolUse hook offers only the chat', async ($, on) => {
+  const w = world(on, HAIKU_TEXT, 'PreToolUse')
+  const input = { ...BASH_INPUT, description: 'Видалити папку build' }
+
+  const check = $.tool.check({ tool: 'Bash', input, tool_use_id: 'toolu_1', approver: 'person' })
+  await w.clock.settle()
+  const ui = await $.ui.mount(PANE)
+
+  expect(await ui.find({ key: 'allow-toolu_1' })).toBe(undefined)
+  expect(await ui.find({ key: 'deny-toolu_1' })).toBe(undefined)
+  expect((await ui.find({ type: 'Text', text: /захисний хук/ }))?.text).toBe(
+    'Дозвіл просить захисний хук — підтвердь у чаті',
+  )
+
+  await ui.press({ key: 'chat-toolu_1' })
+  await w.clock.advance(1000)
+
+  expect((await check).decision).toBe('ask')
+  await ui.unmount()
+})
+
+test('an ordinary permission offers all three buttons', async ($, on) => {
+  const w = world(on, HAIKU_TEXT)
+  const input = { ...BASH_INPUT, description: 'Видалити папку build' }
+
+  const check = $.tool.check({ tool: 'Bash', input, tool_use_id: 'toolu_1', approver: 'person' })
+  await w.clock.settle()
+  const ui = await $.ui.mount(PANE)
+
+  expect(await ui.findAll({ type: 'Button' })).toHaveLength(3)
+  expect(await ui.find({ type: 'Text', text: /захисний хук/ })).toBe(undefined)
+
+  await ui.press({ key: 'allow-toolu_1' })
+  await w.clock.advance(1000)
+
+  expect((await check).decision).toBe('allow')
+  await ui.unmount()
 })
