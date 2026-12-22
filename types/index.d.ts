@@ -5,6 +5,7 @@ export type PendingAsk = {
   kind: 'permission' | 'question'
   what: string
   since: number
+  chatOnly: boolean
 }
 
 declare module 'claude-code' {

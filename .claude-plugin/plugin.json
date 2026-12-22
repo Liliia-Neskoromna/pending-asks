@@ -1,6 +1,6 @@
 {
   "name": "pending-asks",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Панель з дозволами й питаннями, що чекають відповіді, з усіх чатів",
   "author": { "name": "Liliia-Neskoromna" },
   "types": "./types/index.d.ts"

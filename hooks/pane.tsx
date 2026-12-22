@@ -61,7 +61,15 @@ export function drawPane(
               {item.kind === 'permission' && pressedNow[item.id] === 'chat' && (
                 <Text size="footnote" dimColor>Відповідь у чаті</Text>
               )}
-              {item.kind === 'permission' && !pressedNow[item.id] && (
+              {item.kind === 'permission' && !pressedNow[item.id] && item.chatOnly && (
+                <Box flexDirection="column" gap={1}>
+                  <Text size="footnote" dimColor>Дозвіл просить захисний хук — підтвердь у чаті</Text>
+                  <Box flexDirection="row">
+                    {ActionButton(item.id, 'chat', 'У чаті', CHAT_COLOR)}
+                  </Box>
+                </Box>
+              )}
+              {item.kind === 'permission' && !pressedNow[item.id] && !item.chatOnly && (
                 <Box flexDirection="row" gap={2}>
                   {ActionButton(item.id, 'allow', 'Дозволити', ALLOW_COLOR)}
                   {ActionButton(item.id, 'deny', 'Відхилити', DENY_COLOR)}

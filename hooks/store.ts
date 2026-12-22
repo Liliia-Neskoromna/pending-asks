@@ -78,6 +78,7 @@ export async function addPending(
   id: string,
   tool: string,
   input: unknown,
+  chatOnly = false,
 ) {
   const since = await $.clock.now()
   const kind = QUESTION_TOOLS.includes(tool) ? 'question' : 'permission'
@@ -88,6 +89,7 @@ export async function addPending(
     kind,
     what: (kind === 'permission' && !hasDescription(input) && (await humanWhat($, tool, input))) || describe(tool, input),
     since,
+    chatOnly,
   }
   if (!(await changeOwn($, own => (own.some(one => one.id === id) ? own : [...own, item])))) return
   await refresh($)

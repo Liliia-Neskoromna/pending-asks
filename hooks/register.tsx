@@ -67,8 +67,8 @@ export const register: Register = on => {
     const verdict = await next(e)
     if (verdict.decision !== 'ask' || !e.approver || !e.tool_use_id) return verdict
     if (QUESTION_TOOLS.includes(e.tool)) return verdict
-    await addPending($, e.tool_use_id, e.tool, e.input)
-    await log($, `ask ${e.tool_use_id} ${e.tool} approver=${e.approver}`)
+    await addPending($, e.tool_use_id, e.tool, e.input, verdict.hook === 'PreToolUse')
+    await log($, `ask ${e.tool_use_id} ${e.tool} approver=${e.approver} hook=${verdict.hook ?? 'none'}`)
     asked.add(e.tool_use_id)
     waiting.add(e.tool_use_id)
     try {
